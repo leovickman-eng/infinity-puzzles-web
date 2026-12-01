@@ -6,14 +6,16 @@ const CONSENT_KEY = 'ip_cookie_consent';
 
 /**
  * Sets Shopify's _tracking_consent cookie via our server-side API route.
- * The route sets the cookie on .infinity-puzzle.com so checkout.infinity-puzzle.com
- * can read it and fire the Meta custom pixel.
+ * Also passes cartId (if one exists in localStorage) so the route can update
+ * the cart's tracking consent attribute — readable by the checkout custom pixel.
  */
 function setShopifyConsent(granted: boolean) {
+  let cartId: string | null = null;
+  try { cartId = localStorage.getItem('shopify_cart_id'); } catch { /* noop */ }
   fetch('/api/consent', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ granted }),
+    body: JSON.stringify({ granted, ...(cartId ? { cartId } : {}) }),
     keepalive: true,
   }).catch(() => {/* fail silently — GTM still works */});
 }

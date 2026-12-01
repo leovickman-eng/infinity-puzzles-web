@@ -5,6 +5,7 @@ import {
   UPDATE_CART,
   REMOVE_FROM_CART,
   GET_CART,
+  UPDATE_CART_ATTRIBUTES,
   GET_PRODUCT_BY_HANDLE,
   GET_ALL_PRODUCTS,
 } from './queries';
@@ -59,13 +60,22 @@ export async function getAllProducts(first = 20, language = 'SV', country = 'SE'
 export async function createCart(
   variantId: string,
   quantity = 1,
-  country = 'SE'
+  country = 'SE',
+  attributes?: Array<{ key: string; value: string }>
 ): Promise<ShopifyCart> {
   const data = await storefront<{ cartCreate: { cart: ShopifyCart } }>(CREATE_CART, {
     lines: [{ merchandiseId: variantId, quantity }],
     country,
+    ...(attributes && attributes.length > 0 ? { attributes } : {}),
   });
   return data.cartCreate.cart;
+}
+
+export async function updateCartAttributes(
+  cartId: string,
+  attributes: Array<{ key: string; value: string }>
+): Promise<void> {
+  await storefront(UPDATE_CART_ATTRIBUTES, { cartId, attributes });
 }
 
 export async function addToCart(

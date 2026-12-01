@@ -76,8 +76,8 @@ export const CART_FRAGMENT = `
 
 export const CREATE_CART = `
   ${CART_FRAGMENT}
-  mutation CreateCart($lines: [CartLineInput!]!, $country: CountryCode!) @inContext(country: $country) {
-    cartCreate(input: { lines: $lines, buyerIdentity: { countryCode: $country } }) {
+  mutation CreateCart($lines: [CartLineInput!]!, $country: CountryCode!, $attributes: [AttributeInput!]) @inContext(country: $country) {
+    cartCreate(input: { lines: $lines, buyerIdentity: { countryCode: $country }, attributes: $attributes }) {
       cart { ...CartFields }
       userErrors { field message }
     }
@@ -118,5 +118,14 @@ export const GET_CART = `
   ${CART_FRAGMENT}
   query GetCart($cartId: ID!) {
     cart(id: $cartId) { ...CartFields }
+  }
+`;
+
+export const UPDATE_CART_ATTRIBUTES = `
+  mutation UpdateCartAttributes($cartId: ID!, $attributes: [AttributeInput!]!) {
+    cartAttributesUpdate(cartId: $cartId, attributes: $attributes) {
+      cart { id }
+      userErrors { field message }
+    }
   }
 `;
