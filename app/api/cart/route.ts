@@ -14,6 +14,22 @@ function getConsentAttributes(req: NextRequest): Array<{ key: string; value: str
   return undefined;
 }
 
+const ALLOWED_ATTRIBUTE_KEYS = new Set([
+  'tc', '_fbp', '_fbc',
+  '_utm_source', '_utm_medium', '_utm_campaign', '_utm_content', '_utm_term',
+]);
+
+/** Validates tracking attributes sent by the client (lib/tracking/meta.ts). */
+function cleanAttributes(raw: unknown): Array<{ key: string; value: string }> | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = raw
+    .filter((a): a is { key: string; value: string } =>
+      !!a && typeof a.key === 'string' && typeof a.value === 'string' &&
+      ALLOWED_ATTRIBUTE_KEYS.has(a.key) && a.value.length > 0 && a.value.length <= 500)
+    .map(({ key, value }) => ({ key, value }));
+  return out.length > 0 ? out : undefined;
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const cartId = searchParams.get('cartId');
@@ -28,17 +44,21 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { variantId, quantity, cartId } = await req.json();
-  const attributes = getConsentAttributes(req);
+  const body = await req.json();
+  const { variantId, quantity, cartId } = body;
+  // Prefer the attributes the client sends (consent choice + _fbp/_fbc/UTM);
+  // fall back to the old _tracking_consent cookie check.
+  const attributes = cleanAttributes(body.attributes) ?? getConsentAttributes(req);
 
   try {
     let cart;
     if (cartId) {
-      cart = await addToCart(cartId, variantId, quantity);
-      // Update consent attribute on existing cart (fire-and-forget, non-blocking)
-      if (attributes) {
-        updateCartAttributes(cartId, attributes).catch(() => {});
-      }
+      // Awaited: a fire-and-forget call can be cut off when the function returns.
+      const [updated] = await Promise.all([
+        addToCart(cartId, variantId, quantity),
+        attributes ? updateCartAttributes(cartId, attributes).catch(() => {}) : Promise.resolve(),
+      ]);
+      cart = updated;
     } else {
       cart = await createCart(variantId, quantity, 'SE', attributes);
     }

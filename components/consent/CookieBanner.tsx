@@ -2,23 +2,77 @@
 
 import { useEffect, useState, useCallback } from 'react';
 
+import { getTrackingAttributes } from '@/lib/tracking/meta';
+
 const CONSENT_KEY = 'ip_cookie_consent';
 
-/**
- * Sets Shopify's _tracking_consent cookie via our server-side API route.
- * Also passes cartId (if one exists in localStorage) so the route can update
- * the cart's tracking consent attribute — readable by the checkout custom pixel.
- */
+// Shopify Customer Privacy API: passes the visitor's choice on to Shopify, so
+// checkout.infinity-puzzle.com (pixels, Facebook & Instagram app) respects it.
+// Its requests go to /api/unstable/graphql.json, which proxies to Shopify.
+const SHOPIFY_CONSENT_SCRIPT =
+  'https://cdn.shopify.com/shopifycloud/consent-tracking-api/v0.1/consent-tracking-api.js';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** Loads Shopify's consent script once; resolves when customerPrivacy is ready. */
+function loadShopifyConsentScript(): Promise<void> {
+  return new Promise((resolve) => {
+    if ((window as any).Shopify?.customerPrivacy) return resolve();
+    const existing = document.querySelector(`script[src="${SHOPIFY_CONSENT_SCRIPT}"]`);
+    if (!existing) {
+      const s = document.createElement('script');
+      s.src = SHOPIFY_CONSENT_SCRIPT;
+      s.async = true;
+      document.head.appendChild(s);
+    }
+    let waited = 0;
+    const check = setInterval(() => {
+      waited += 50;
+      if ((window as any).Shopify?.customerPrivacy || waited > 10000) {
+        clearInterval(check);
+        resolve(); // resolve even on timeout: tracking must never block the page
+      }
+    }, 50);
+  });
+}
+
+/** Tells Shopify about the choice (official Customer Privacy API, headless mode). */
 function setShopifyConsent(granted: boolean) {
+  loadShopifyConsentScript().then(() => {
+    const cp = (window as any).Shopify?.customerPrivacy;
+    if (!cp?.setTrackingConsent) return;
+    cp.setTrackingConsent(
+      {
+        headlessStorefront: true,
+        checkoutRootDomain: 'checkout.infinity-puzzle.com',
+        storefrontRootDomain: 'infinity-puzzle.com',
+        storefrontAccessToken: process.env.NEXT_PUBLIC_SHOPIFY_STOREFRONT_TOKEN,
+        analytics: granted,
+        marketing: granted,
+        preferences: granted,
+        sale_of_data: granted,
+      },
+      (result: any) => {
+        if (result?.error) console.warn('[consent] Shopify setTrackingConsent failed', result.error);
+      },
+    );
+  });
+}
+
+/** Writes tc / _fbp / _fbc / UTM onto the visitor's existing cart, if any. */
+function syncCartAttributes() {
   let cartId: string | null = null;
   try { cartId = localStorage.getItem('shopify_cart_id'); } catch { /* noop */ }
+  if (!cartId) return; // a new cart gets the attributes when it is created
   fetch('/api/consent', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ granted, ...(cartId ? { cartId } : {}) }),
+    body: JSON.stringify({ cartId, attributes: getTrackingAttributes() }),
     keepalive: true,
-  }).catch(() => {/* fail silently — GTM still works */});
+  }).catch(() => { /* fail silently */ });
 }
+
+/* eslint-enable @typescript-eslint/no-explicit-any */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -64,7 +118,8 @@ export default function CookieBanner({ locale }: Props) {
     const saved = tryGet();
     if (saved === 'granted' || saved === 'denied') {
       sendConsentUpdate(saved === 'granted');
-      setShopifyConsent(saved === 'granted'); // refresh _tracking_consent cookie
+      setShopifyConsent(saved === 'granted');
+      syncCartAttributes();
     } else {
       // Small delay so the hero/buy button renders first
       const t = setTimeout(() => setVisible(true), 800);
@@ -82,7 +137,8 @@ export default function CookieBanner({ locale }: Props) {
   const handleChoice = useCallback((granted: boolean) => {
     trySave(granted ? 'granted' : 'denied');
     sendConsentUpdate(granted);
-    setShopifyConsent(granted); // sets _tracking_consent cookie so checkout pixel fires
+    setShopifyConsent(granted);
+    syncCartAttributes();
     setVisible(false);
   }, []);
 

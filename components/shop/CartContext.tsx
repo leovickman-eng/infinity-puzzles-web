@@ -11,6 +11,7 @@ import {
 import type { ShopifyCart, ShopifyCartLine } from '@/lib/shopify/types';
 import { trackAddedToCart } from '@/lib/omnisend';
 import { sendGTMEvent } from '@next/third-parties/google';
+import { getTrackingAttributes } from '@/lib/tracking/meta';
 
 type CartState = {
   cart: ShopifyCart | null;
@@ -84,7 +85,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const res = await fetch('/api/cart', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ variantId, quantity, cartId }),
+        // Consent choice + _fbp/_fbc/UTM follow the cart into the Shopify order
+        body: JSON.stringify({ variantId, quantity, cartId, attributes: getTrackingAttributes() }),
       });
       const data = await res.json();
       storeCartId(data.cart.id);

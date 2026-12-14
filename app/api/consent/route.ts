@@ -1,39 +1,39 @@
 /**
- * Sets Shopify's _tracking_consent cookie directly on .infinity-puzzle.com.
+ * Updates the tracking attributes on the visitor's Shopify cart when they make
+ * a choice in the cookie banner, so the order carries tc / _fbp / _fbc / UTM.
  *
- * Also updates the Shopify cart attribute 'tc' (tracking consent) if a cartId
- * is provided, so the custom pixel can read consent from checkout customAttributes
- * without any CORS issues.
- *
- * Cookie format: {"con":{"CMP":{"a":1,"m":1,"p":1,"s":1}}}
- *   a = analytics, m = marketing, p = preferences, s = sale_of_data  (0 or 1)
+ * Consent itself is passed to Shopify by the Customer Privacy API in the
+ * cookie banner (components/consent/CookieBanner.tsx). This route no longer
+ * writes the _tracking_consent cookie by hand: Shopify did not accept that format.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { updateCartAttributes } from '@/lib/shopify';
 
+const ALLOWED_ATTRIBUTE_KEYS = new Set([
+  'tc', '_fbp', '_fbc',
+  '_utm_source', '_utm_medium', '_utm_campaign', '_utm_content', '_utm_term',
+]);
+
 export async function POST(req: NextRequest) {
-  const { granted, cartId } = await req.json() as { granted: boolean; cartId?: string };
-  const bit = granted ? 1 : 0;
+  const { cartId, attributes } = (await req.json()) as {
+    cartId?: string;
+    attributes?: Array<{ key: string; value: string }>;
+  };
 
-  const consentValue = JSON.stringify({
-    con: { CMP: { a: bit, m: bit, p: bit, s: bit } },
-  });
+  const clean = Array.isArray(attributes)
+    ? attributes.filter(
+        (a) => a && typeof a.key === 'string' && typeof a.value === 'string' &&
+          ALLOWED_ATTRIBUTE_KEYS.has(a.key) && a.value.length > 0 && a.value.length <= 500,
+      )
+    : [];
 
-  // Max-Age 1 year in seconds
-  const maxAge = 60 * 60 * 24 * 365;
-
-  // If user has a cart, update the tracking consent attribute so the pixel can read it
-  if (cartId) {
-    // Fire-and-forget — don't block the cookie response
-    updateCartAttributes(cartId, [{ key: 'tc', value: granted ? '1' : '0' }]).catch(() => {});
+  if (cartId && clean.length > 0) {
+    try {
+      await updateCartAttributes(cartId, clean);
+    } catch {
+      /* the cart may have expired — nothing to update */
+    }
   }
 
-  const res = NextResponse.json({ ok: true });
-
-  res.headers.set(
-    'Set-Cookie',
-    `_tracking_consent=${encodeURIComponent(consentValue)}; Domain=.infinity-puzzle.com; Path=/; Max-Age=${maxAge}; SameSite=Lax; Secure`,
-  );
-
-  return res;
+  return NextResponse.json({ ok: true });
 }
