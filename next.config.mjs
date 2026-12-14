@@ -7,7 +7,9 @@ const nextConfig = {
   async redirects() {
     return [
       {
-        source: '/:path*',
+        // Everything on the bare domain goes to www, except Shopify's consent
+        // endpoint: the Customer Privacy API posts there, and a redirect breaks it.
+        source: '/:path((?!api/unstable/graphql\\.json).*)',
         has: [{ type: 'host', value: 'infinity-puzzle.com' }],
         destination: 'https://www.infinity-puzzle.com/:path*',
         permanent: true,
